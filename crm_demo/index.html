@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>CRM Demo - Secretaria de Vendas</title>
+<!--
+  CRM FICTÍCIO, feito só para demonstrar o robô.
+  Todos os empreendimentos, imobiliárias e valores são inventados.
+  Ele imita o fluxo de um CRM imobiliário: pesquisar proposta,
+  conferir dados, ver a tabela de comissão, validar a pendência
+  "condicionado ao repasse", escriturar e liberar a comissão.
+-->
+<style>
+  body { font-family: Arial, sans-serif; margin: 0; background: #f3f5f8; color: #222; }
+  header { background: #1f3b5a; color: #fff; padding: 12px 20px; font-weight: bold; }
+  main { padding: 20px; max-width: 900px; }
+  .card { background: #fff; border-radius: 6px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+  .dados p { display: inline-block; margin: 0 4px 0 0; color: #666; }
+  .dados b { margin-right: 18px; }
+  .abas a { display: inline-block; padding: 8px 14px; margin-right: 6px; background: #dde4ec; border-radius: 4px 4px 0 0; text-decoration: none; color: #1f3b5a; }
+  .abas a.ativa { background: #fff; font-weight: bold; }
+  table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+  td, th { border-bottom: 1px solid #e5e5e5; padding: 6px 8px; text-align: left; }
+  td.valor { text-align: right; }
+  tfoot b { display: inline-block; margin-left: 12px; }
+  .oculto { display: none; }
+  button { padding: 8px 14px; margin-right: 8px; cursor: pointer; }
+  #modal { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; align-items: center; justify-content: center; }
+  #modal .card { width: 320px; text-align: center; }
+  #aviso { color: #0a7a2f; font-weight: bold; margin-top: 10px; }
+</style>
+</head>
+<body>
+<header>CRM Demo · Secretaria Incorporadora</header>
+<main>
+
+  <div class="card" id="tela-pesquisa">
+    <label for="CodProposta">Código da proposta:</label>
+    <input id="CodProposta" type="text">
+    <button type="submit" id="btnConsultar">Consultar</button>
+    <div id="resultado"></div>
+  </div>
+
+  <div class="card oculto" id="tela-proposta">
+    <div class="dados">
+      <p>Empreendimento:</p><b id="campo-emp"></b>
+      <p>Bloco:</p><b id="campo-bloco"></b>
+      <p>Unidade:</p><b id="campo-unid"></b>
+    </div>
+    <br>
+    <div class="abas">
+      <a href="#TAB-COMERCIAL" id="aba-comercial">COMERCIAL</a>
+      <a href="#TAB-ANALISE" id="aba-analise">ANÁLISE</a>
+    </div>
+
+    <div id="TAB-COMERCIAL" class="oculto">
+      <p>Imobiliária(s): <span id="imobiliarias"></span></p>
+      <label>Tipo de venda:
+        <select id="CodPropostaTipoVenda"></select>
+      </label>
+      <label>Regra de comissão:
+        <select id="CodRegraComissao"></select>
+      </label>
+      <table id="tabela-comissao">
+        <thead><tr><th>Beneficiário</th><th>Função</th><th class="valor">Valor</th></tr></thead>
+        <tbody></tbody>
+        <tfoot><tr><td colspan="3">Totais:
+          <b class="ValorPercentualComissao" id="total-percentual"></b>
+          <b class="ValorPercentualComissao" id="total-valor"></b>
+        </td></tr></tfoot>
+      </table>
+    </div>
+
+    <div id="TAB-ANALISE" class="oculto">
+      <table>
+        <thead><tr><th>Pendência</th><th>Pendente</th><th>Regularizado</th><th>Validado</th></tr></thead>
+        <tbody>
+          <tr id="linha-pendencia">
+            <td>CONDICIONADO AO REPASSE</td>
+            <td><input type="radio" name="status" value="1" checked></td>
+            <td><input type="radio" name="status" value="2" id="status-regularizado"></td>
+            <td><input type="radio" name="status" value="3" id="status-validado"></td>
+          </tr>
+        </tbody>
+      </table>
+      <br>
+      <button id="btnEscriturado">Escriturado</button>
+      <button id="btnLiberarComissao">Liberar Comissão</button>
+      <div id="aviso"></div>
+    </div>
+  </div>
+
+  <div id="modal"><div class="card">
+    <p>Confirma a escrituração desta proposta?</p>
+    <button id="btnSim">Sim</button><button id="btnNao">Não</button>
+  </div></div>
+
+</main>
+
+<script>
+// ═══════════════════════════════════════════════════════════
+// DADOS FICTÍCIOS
+// Cada proposta foi pensada para testar um caminho do robô.
+// ═══════════════════════════════════════════════════════════
+const PROPOSTAS = {
+  // 1) Venda de repasse simples: tudo certo.
+  "1001": { emp: "RESIDENCIAL JARDIM DAS FLORES", bloco: "TORRE A", unid: "104",
+            tipo: "REPASSE", regra: "Padrão Repasse", imobs: ["Imobiliária Própria"],
+            linhas: [["Empresa de Vendas", "empresa", "3.000,00"],
+                     ["Corretor", "corretor", "6.000,00"],
+                     ["Gerente", "gerente", "3.000,00"]],
+            total: "12.000,00" },
+
+  // 2) Venda com imobiliária parceira e prêmio: calcula house e parceira.
+  "1002": { emp: "RESIDENCIAL JARDIM DAS FLORES", bloco: "TORRE B", unid: "207",
+            tipo: "REPASSE", regra: "Parceiro Repasse", imobs: ["Imobiliária Parceira Alfa"],
+            linhas: [["Empresa de Vendas", "empresa", "3.000,00"],
+                     ["Imobiliária Parceira Alfa", "parceiro", "6.000,00"],
+                     ["Gerente", "gerente", "6.000,00"]],
+            premios: [["Imobiliária Parceira Alfa", "1.500,00"]],
+            total: "15.000,00" },
+
+  // 3) Torre diferente da planilha: deve ir para a aba ERROS.
+  "1003": { emp: "PARQUE DAS ÁGUAS", bloco: "TORRE A", unid: "1203",
+            tipo: "REPASSE", regra: "Padrão Repasse", imobs: ["Imobiliária Própria"],
+            linhas: [["Empresa de Vendas", "empresa", "2.500,00"]], total: "10.000,00" },
+
+  // 4) Venda padrão (não é repasse): marca "PADRÃO" e não processa.
+  "1004": { emp: "PARQUE DAS ÁGUAS", bloco: "TORRE B", unid: "502",
+            tipo: "PADRÃO", regra: "Padrão", imobs: ["Imobiliária Própria"],
+            linhas: [["Empresa de Vendas", "empresa", "2.000,00"]], total: "8.000,00" },
+
+  // 5) Já escriturada: deve ir para a aba ALERTAS.
+  "1005": { emp: "VILA ESPERANÇA", bloco: "TORRE ÚNICA", unid: "33",
+            tipo: "REPASSE", regra: "Padrão Repasse", imobs: ["Imobiliária Própria"],
+            linhas: [["Empresa de Vendas", "empresa", "2.000,00"],
+                     ["Corretor", "corretor", "7.000,00"]],
+            total: "9.000,00", jaEscriturada: true },
+
+  // 6) Venda compartilhada entre duas imobiliárias: separa para conferência.
+  "1006": { emp: "VILA ESPERANÇA", bloco: "TORRE ÚNICA", unid: "48",
+            tipo: "REPASSE", regra: "Padrão Repasse",
+            imobs: ["Imobiliária Própria", "Imobiliária Parceira Beta"],
+            linhas: [["Empresa de Vendas", "empresa", "2.000,00"]], total: "9.000,00" },
+
+  // 7) Valor da empresa de vendas ilegível: a trava de segurança barra.
+  "1007": { emp: "RESIDENCIAL JARDIM DAS FLORES", bloco: "TORRE A", unid: "1508",
+            tipo: "REPASSE", regra: "Padrão Repasse", imobs: ["Imobiliária Própria"],
+            linhas: [["Empresa de Vendas", "empresa", "—"]], total: "11.000,00" }
+};
+
+// Imita a demora de um sistema real (em milissegundos).
+const DEMORA = 600;
+
+let atual = null;
+
+const $ = (id) => document.getElementById(id);
+const mostrar = (id, sim) => $(id).classList.toggle("oculto", !sim);
+
+$("btnConsultar").onclick = () => {
+  const cod = $("CodProposta").value.trim();
+  const res = $("resultado");
+  res.innerHTML = "";
+  if (!PROPOSTAS[cod]) { res.textContent = "Nenhuma proposta encontrada."; return; }
+  const btn = document.createElement("button");
+  btn.textContent = "Visualizar";
+  btn.onclick = () => abrirProposta(cod);
+  res.appendChild(document.createTextNode("Proposta " + cod + " "));
+  res.appendChild(btn);
+};
+
+function abrirProposta(cod) {
+  atual = cod;
+  const p = PROPOSTAS[cod];
+  mostrar("tela-proposta", false);
+  setTimeout(() => {
+    $("campo-emp").textContent = p.emp;
+    $("campo-bloco").textContent = p.bloco;
+    $("campo-unid").textContent = p.unid;
+    $("imobiliarias").textContent = p.imobs.join(" | ");
+    $("imobiliarias").dataset.quantidade = p.imobs.length;
+    $("CodPropostaTipoVenda").innerHTML = `<option selected>${p.tipo}</option>`;
+    $("CodRegraComissao").innerHTML = `<option selected>${p.regra}</option>`;
+
+    const corpo = document.querySelector("#tabela-comissao tbody");
+    corpo.innerHTML = "";
+    for (const [nome, funcao, valor] of p.linhas) {
+      corpo.insertAdjacentHTML("beforeend",
+        `<tr data-funcao="${funcao}"><td>${nome}</td><td>${funcao}</td><td class="valor">${valor}</td></tr>`);
+    }
+    for (const [nome, valor] of (p.premios || [])) {
+      corpo.insertAdjacentHTML("beforeend",
+        `<tr class="corpo-premio"><td>PRÊMIO - ${nome.toUpperCase()}</td><td>prêmio</td><td class="valor ValorPremioTotal">${valor}</td></tr>`);
+    }
+    $("total-percentual").textContent = "100%";
+    $("total-valor").textContent = p.total;
+
+    $("btnEscriturado").style.display = p.jaEscriturada ? "none" : "";
+    document.querySelector('input[name="status"][value="1"]').checked = true;
+    $("aviso").textContent = "";
+    mostrar("TAB-COMERCIAL", false);
+    mostrar("TAB-ANALISE", false);
+    mostrar("tela-proposta", true);
+  }, DEMORA);
+}
+
+function abrirAba(qual) {
+  mostrar("TAB-COMERCIAL", qual === "comercial");
+  mostrar("TAB-ANALISE", qual === "analise");
+  $("aba-comercial").classList.toggle("ativa", qual === "comercial");
+  $("aba-analise").classList.toggle("ativa", qual === "analise");
+}
+$("aba-comercial").onclick = (e) => { e.preventDefault(); abrirAba("comercial"); };
+$("aba-analise").onclick = (e) => { e.preventDefault(); abrirAba("analise"); };
+
+$("btnEscriturado").onclick = () => { $("modal").style.display = "flex"; };
+$("btnNao").onclick = () => { $("modal").style.display = "none"; };
+$("btnSim").onclick = () => {
+  $("modal").style.display = "none";
+  setTimeout(() => {
+    PROPOSTAS[atual].jaEscriturada = true;
+    $("btnEscriturado").style.display = "none";
+  }, DEMORA * 2);
+};
+
+$("btnLiberarComissao").onclick = () => {
+  const validado = $("status-validado").checked;
+  setTimeout(() => {
+    $("aviso").textContent = validado
+      ? "Comissão liberada para pagamento."
+      : "Não foi possível liberar: pendência não validada.";
+  }, DEMORA);
+};
+</script>
+</body>
+</html>
