@@ -1,0 +1,7 @@
+# Planilhas e documentos reais nunca devem ir para o repositório
+*.xlsx
+*.pdf
+
+# Arquivos do sistema e do Python
+Thumbs.db
+__pycache__/
