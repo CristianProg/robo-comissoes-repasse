@@ -47,9 +47,14 @@ PLANILHA_EXEMPLO = PASTA / "exemplo" / "planilha_exemplo.xlsx"
 # 2 segundos bastam.
 ESPERA_SERVIDOR = 2
 
+# Modo vídeo (rodar.bat): roda devagar e com
+# uma legenda na tela explicando cada passo. A lógica é a mesma.
+MODO_VIDEO = os.environ.get("ROBO_VIDEO") == "1"
+PAUSA_VIDEO = float(os.environ.get("ROBO_PAUSA", "2.5"))
+
 ABA_RESUMO = "RESUMO"
 ABA_ERROS = "ERROS"
-ABA_SEPARADAS = "PREMIOS_E_COMPARTILHADAS"
+ABA_SEPARADAS = "PREMIOS_E_FIFTY"
 ABA_ALERTAS = "ALERTAS"
 ABA_TEMPOS = "TEMPOS"
 
@@ -154,13 +159,18 @@ def criar_planilha_exemplo(caminho):
         c.font = Font(bold=True)
 
     caminho.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(caminho)
+    salvar_planilha(wb, caminho)
 
 
 def escolher_planilha():
     # Ordem: caminho passado ao rodar o código > planilha de exemplo.
     if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]):
         return Path(sys.argv[1])
+
+    if MODO_VIDEO:
+        # Sempre começa do zero, para poder gravar quantas vezes quiser.
+        criar_planilha_exemplo(PLANILHA_EXEMPLO)
+        return PLANILHA_EXEMPLO
 
     if not PLANILHA_EXEMPLO.exists():
         criar_planilha_exemplo(PLANILHA_EXEMPLO)
@@ -264,6 +274,9 @@ def abrir_navegador():
         for arg in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage"):
             opcoes.add_argument(arg)
 
+    if MODO_VIDEO:
+        opcoes.add_argument("--start-maximized")
+
     try:
         return webdriver.Chrome(options=opcoes)
     except WebDriverException as e:
@@ -299,6 +312,67 @@ class Robo:
 
     def salvar(self):
         salvar_planilha(self.wb, self.caminho)
+
+    # ── modo vídeo ──────────────────────────────────────
+
+    def legenda(self, texto, alvo=None, cor="#1f3b5a", vezes=1):
+        # Só age no modo vídeo: escreve o passo na barra do topo,
+        # destaca o ponto da tela e espera quem assiste conseguir ler.
+        if not MODO_VIDEO:
+            return
+        self.driver.execute_script("""
+            const [texto, alvo, cor] = arguments;
+            document.querySelector('main').style.zoom = '1.2';
+            const h = document.querySelector('header');
+            h.textContent = texto;
+            h.style.cssText = 'position:sticky;top:0;z-index:9;font-size:25px;'
+                + 'padding:16px 24px;transition:background .3s;background:' + cor;
+            document.querySelectorAll('[data-destaque]').forEach(e => {
+                e.style.outline = ''; e.removeAttribute('data-destaque');
+            });
+            const el = alvo && document.querySelector(alvo);
+            if (el) {
+                el.dataset.destaque = '1';
+                el.style.outline = '4px solid #f5a623';
+                el.style.outlineOffset = '3px';
+                el.scrollIntoView({block: 'nearest'});
+            }
+        """, texto, alvo, cor)
+        time.sleep(PAUSA_VIDEO * vezes)
+
+    def tela_final(self):
+        if not MODO_VIDEO:
+            return
+        motivos = {
+            1003: "Torre não bate (ERROS)", 1004: "Venda padrão (ERROS)",
+            1005: "Já escriturada (ALERTAS)", 1006: "Fifty (PREMIOS_E_FIFTY)",
+            1007: "Valor ilegível (ERROS)",
+        }
+        linhas = []
+        for r in range(2, self.ws.max_row + 1):
+            cod, emp, torre, unid = (self.ws.cell(row=r, column=c).value for c in (4, 5, 6, 7))
+            if not emp:
+                continue
+            valor = self.ws.cell(row=r, column=COL_BOLETO_TERCEIROS).value
+            pago = isinstance(valor, (int, float))
+            texto = (f"Liberada: R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+                     if pago else motivos.get(cod, "Conferir"))
+            linhas.append([cod, emp, torre, unid, texto, pago])
+        self.driver.execute_script("""
+            const main = document.querySelector('main');
+            main.innerHTML = '<div class="card"><b>Resultado</b><table>'
+              + '<tr><th>Proposta</th><th>Empreendimento</th><th>Torre</th>'
+              + '<th>Unidade</th><th>O que o robô fez</th></tr>'
+              + arguments[0].map(l => '<tr>' + l.slice(0, 4).map(v => '<td>' + v + '</td>').join('')
+                + '<td style="font-weight:bold;color:' + (l[5] ? '#0a7a2f' : '#b00020') + '">'
+                + l[4] + '</td></tr>').join('') + '</table></div>';
+            window.scrollTo(0, 0);
+        """, linhas)
+        pagas = sum(l[5] for l in linhas)
+        self.legenda(
+            f"Pronto: {len(linhas)} propostas, {pagas} liberadas e "
+            f"{len(linhas) - pagas} separadas com o motivo",
+            cor="#0a7a2f", vezes=3)
 
     # ── leitura da tela ─────────────────────────────────
 
@@ -364,6 +438,7 @@ class Robo:
         campo = self.wait.until(EC.element_to_be_clickable((By.ID, "CodProposta")))
         campo.clear()
         campo.send_keys(str(codigo))
+        self.legenda(f"Proposta {codigo}: pesquisando no CRM", "#CodProposta")
         d.find_element(By.XPATH, "//button[contains(., 'Consultar')]").click()
 
         subtitulo("ABRINDO PROPOSTA")
@@ -387,6 +462,8 @@ class Robo:
         print(f"CRM      -> {emp_crm} | {torre_crm} | {unid_crm}")
         print(f"PLANILHA -> {emp_plan} | {torre_plan} | {unid_plan}")
 
+        self.legenda(f"Conferindo com a planilha: {torre_plan}, unidade {unid_plan}", ".dados")
+
         divergencias = []
         if not iguais(emp_crm, emp_plan):
             divergencias.append("EMPREENDIMENTO")
@@ -402,6 +479,9 @@ class Robo:
             ])
             self.salvar()
             erro("DIVERGÊNCIA ENCONTRADA: " + ", ".join(divergencias))
+            self.legenda(
+                f"Não bate: no CRM está {torre_crm}. O robô não mexe e anota na aba ERROS",
+                "#campo-bloco", "#b00020", 1.6)
             return None
 
         ok("Dados conferem")
@@ -410,15 +490,17 @@ class Robo:
         self.clicar(By.ID, "aba-comercial")
         self.wait.until(EC.visibility_of_element_located((By.ID, "CodPropostaTipoVenda")))
 
-        # ── 2. Venda compartilhada entre imobiliárias ──
-        subtitulo("VERIFICANDO VENDA COMPARTILHADA")
+        # ── 2. Venda fifty (dividida entre duas imobiliárias) ──
+        subtitulo("VERIFICANDO VENDA FIFTY")
         qtd_imobs = int(
             d.find_element(By.ID, "imobiliarias").get_attribute("data-quantidade") or 1
         )
         if qtd_imobs >= 2:
-            alerta("VENDA COMPARTILHADA DETECTADA")
+            alerta("VENDA FIFTY DETECTADA")
+            self.legenda("Venda fifty, de duas imobiliárias: vai para a aba PREMIOS_E_FIFTY",
+                         "#imobiliarias", "#b00020", 1.4)
             adicionar_linha(self.ws_sep, [
-                codigo, emp_crm, torre_crm, unid_crm, "VENDA COMPARTILHADA",
+                codigo, emp_crm, torre_crm, unid_crm, "FIFTY",
             ])
             self.salvar()
             return None
@@ -439,6 +521,8 @@ class Robo:
             ])
             self.salvar()
             erro(f"Não é repasse ({marcador})")
+            self.legenda("Não é venda de repasse: o robô marca na planilha e pula",
+                         "#CodPropostaTipoVenda", "#b00020", 1.4)
             return None
 
         ok("Tipo repasse")
@@ -520,6 +604,12 @@ class Robo:
             if boleto_house < 0:
                 problemas.append(f"Boleto House negativo (R$ {boleto_house:,.2f})")
 
+        if not problemas:
+            self.legenda(
+                "Calculando o boleto: R$ "
+                + f"{boleto_terceiros:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."),
+                "#tabela-comissao", vezes=1.4)
+
         # ── 5. Trava de segurança ──
         # Se algum valor ficou duvidoso, não valida pendência,
         # não escritura e não libera comissão.
@@ -532,6 +622,9 @@ class Robo:
             self.salvar()
             erro(motivo)
             erro("Unidade NÃO escriturada. Conferir manualmente.")
+            self.legenda(
+                "Valor ilegível: na dúvida, o robô não paga e pede conferência",
+                "tr[data-funcao='empresa']", "#b00020", 1.6)
             return None
 
         # ── 6. Validar a pendência "condicionado ao repasse" ──
@@ -545,6 +638,7 @@ class Robo:
         self.clicar(By.ID, "status-validado")
         time.sleep(1)
         ok("Pendência validada")
+        self.legenda("Validando a pendência do repasse", "#linha-pendencia")
 
         # ── 7. Escriturar ──
         subtitulo("ESCRITURANDO")
@@ -554,6 +648,8 @@ class Robo:
             )
         except TimeoutException:
             alerta("Proposta já escriturada ou comissão já liberada.")
+            self.legenda("Já estava escriturada: não paga de novo e vai para a aba ALERTAS",
+                         "#linha-pendencia", "#b00020", 1.4)
             adicionar_linha(self.ws_alert, [
                 codigo, emp_crm, torre_crm, unid_crm, row,
                 "Proposta já escriturada ou comissão já liberada", agora(),
@@ -562,6 +658,7 @@ class Robo:
             self.salvar()
             return "JA_PROCESSADA"
 
+        self.legenda("Escriturando a proposta", "#btnEscriturado", vezes=0.7)
         d.execute_script("arguments[0].click();", escriturar)
         self.clicar(By.ID, "btnSim")
 
@@ -590,6 +687,7 @@ class Robo:
                 EC.text_to_be_present_in_element((By.ID, "aviso"), "liberada")
             )
             ok("Comissão liberada")
+            self.legenda("Comissão liberada e valor gravado na planilha", "#aviso", "#0a7a2f", 1.2)
         except TimeoutException:
             motivo = "Liberação não confirmada pelo sistema."
             adicionar_linha(self.ws_err, [
@@ -658,6 +756,7 @@ def main():
     robo = Robo(driver, wb, caminho)
     robo.salvar()
     ok(f"Planilha carregada: {caminho.name}")
+    robo.legenda("Robô de comissões: Python + Selenium, com dados fictícios", vezes=1.4)
 
     inicio = datetime.now()
     contagem = {"OK": 0, "PULADAS": 0, "NÃO CONCLUÍDAS": 0, "JÁ ESCRITURADAS": 0}
@@ -729,6 +828,7 @@ def main():
             robo.salvar()
 
         status = "CONCLUÍDA"
+        robo.tela_final()
 
     finally:
         # Roda sempre: no fim normal, com erro ou com Ctrl+C.

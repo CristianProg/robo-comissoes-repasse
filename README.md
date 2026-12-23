@@ -25,7 +25,7 @@ Para cada linha da planilha, o robô:
 
 1. **Pesquisa e abre a proposta** no CRM.
 2. **Confere empreendimento, torre e unidade.** Se algo não bate, anota na aba `ERROS` e não mexe na proposta.
-3. **Separa vendas compartilhadas** entre imobiliárias para conferência manual (aba `PREMIOS_E_COMPARTILHADAS`).
+3. **Separa vendas fifty** (divididas entre duas imobiliárias) para conferência manual (aba `PREMIOS_E_FIFTY`).
 4. **Confere o tipo de venda.** Se não for repasse, marca `PADRÃO` na planilha e segue para a próxima.
 5. **Calcula os valores:**
    - Boleto de terceiros = total da comissão − valor da empresa de vendas
@@ -51,7 +51,9 @@ Propostas que já estavam escrituradas vão para a aba `ALERTAS`, com os valores
 2. Instale as bibliotecas: `pip install -r requirements.txt`
 3. Rode: `python robo_comissoes.py`
 
-Na primeira vez, o robô cria `exemplo/planilha_exemplo.xlsx` com 7 propostas fictícias, cada uma testando um caminho diferente: duas dão certo, uma tem a torre errada, uma é venda padrão, uma já estava escriturada, uma é compartilhada e uma tem valor ilegível. No fim, abra a planilha e veja as abas preenchidas.
+Na primeira vez, o robô cria `exemplo/planilha_exemplo.xlsx` com 7 propostas fictícias, cada uma testando um caminho diferente: duas dão certo, uma tem a torre errada, uma é venda padrão, uma já estava escriturada, uma é fifty (dividida entre duas imobiliárias) e uma tem valor ilegível. No fim, abra a planilha e veja as abas preenchidas.
+
+No Windows, dá para abrir direto o `rodar.bat`: ele roda devagar e com uma legenda na tela explicando cada passo, bom para mostrar o robô funcionando. Antes, faça os passos 1 e 2.
 
 Para usar outra planilha: `python robo_comissoes.py caminho/da/planilha.xlsx`
 
@@ -59,6 +61,7 @@ Para usar outra planilha: `python robo_comissoes.py caminho/da/planilha.xlsx`
 
 ```
 robo_comissoes.py     o robô
+rodar.bat             demonstração mais lenta, com legendas (Windows)
 crm_demo/index.html   CRM fictício usado na demonstração
 exemplo/              planilha de exemplo (criada pelo robô)
 ```
